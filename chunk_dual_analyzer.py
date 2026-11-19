@@ -86,6 +86,10 @@ def fixed_dual_chunks(
         verdict                     : "PASS" | "FAIL"
         per_onset_relational        : list[dict]
         start_chunk                 : int
+        human_note_chunks           : list[int]  (chunk per human onset; -1 = before
+                                                  chunk 1, N_CHUNKS = after the last)
+        human_note_scores           : list[dict | None]  (per human onset: deviation_ms
+                                                  and pass; None = not scored)
     """
     chunk_size = _chunk_size_for(human_part)
     beat_iois = np.asarray(beat_iois, dtype=float)
@@ -105,21 +109,30 @@ def fixed_dual_chunks(
     ref_onsets = effective_offset_ms + np.concatenate([[0.0], np.cumsum(ref_iois)])
     human_onsets_abs = human_start_ms + np.concatenate([[0.0], np.cumsum(human_iois)])
 
-    # Start onsets of each IOI (all but the very last onset point).
-    ioi_starts = human_onsets_abs[:-1] if len(human_onsets_abs) > 1 else np.array([], dtype=float)
+    # Every human onset, including the very last one, so an extra note played
+    # right after the final note is still seen and assigned to a chunk.
+    ioi_starts = human_onsets_abs
 
     tol = 2.0 * noise_sd
 
     # Chunk boundaries sit at the midpoint between the last reference onset of
     # one chunk and the first reference onset of the next, so each human note
     # is assigned to the chunk containing its nearest reference onset.  An
-    # early or late downbeat therefore stays with its own chunk.
+    # early or late downbeat therefore stays with its own chunk.  After the
+    # last chunk, a note before the midpoint counts as an extra note inside
+    # chunk 4 (discarding it); only a note past the midpoint is treated as the
+    # start of a following chunk.
     # boundaries[i] is the lower edge of chunk i; boundaries[i+1] its upper edge.
     first_ioi = ref_onsets[1] - ref_onsets[0]
     boundaries = [ref_onsets[0] - first_ioi / 2.0] + [
         (ref_onsets[i * chunk_size - 1] + ref_onsets[i * chunk_size]) / 2.0
         for i in range(1, _N_CHUNKS + 1)
     ]
+
+    # Chunk index each human onset falls in (-1 = before chunk 1,
+    # _N_CHUNKS = after the last chunk) — used to label notes in the plots.
+    human_note_chunks = (np.searchsorted(boundaries, ioi_starts, side="right") - 1).tolist()
+    human_note_scores: list[dict | None] = [None] * len(ioi_starts)
 
     direct_accs: list[float | None] = []
     relational_accs: list[float | None] = []
@@ -173,6 +186,7 @@ def fixed_dual_chunks(
                 "expected_offset_ms": r,
                 "pass": passed,
             })
+            human_note_scores[int(in_window[h_idx])] = {"deviation_ms": dev, "pass": passed}
 
         accuracy = (n_pass / chunk_size) * 100.0
         direct_accs.append(accuracy)
@@ -218,6 +232,8 @@ def fixed_dual_chunks(
         "verdict": verdict,
         "per_onset_relational": all_per_onset,
         "start_chunk": start_chunk,
+        "human_note_chunks": human_note_chunks,
+        "human_note_scores": human_note_scores,
     }
 
 

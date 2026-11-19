@@ -1,7 +1,7 @@
 python main_dual.py \
-    --reference "recordings/Recordings (rhythm + 12-8 beat R11).wav" \
-    --test "/Users/tarinimaram/rhythmic complexity project/offbeatR2_2026-06-10_142920/12-8/R2/offbeatR2_2026-06-10_142920_Phase2_12-8_R2_RhythmAlone_2of5.wav" \
-    --human_part beat \
+    --reference "recordings/Recordings (rhythm + 12-8 beat R11).mp3" \
+    --test "/Users/tarinimaram/Downloads/session_Day1_2026-10-22_152033/R11/session_Day1_2026-10-22_154347_Phase3_12-8_R11_BeatAlone_4of5.wav" \
+    --human_part rhythm \
     --beat_iois 600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600 \
     --rhythm_iois 200,400,400,200,400,400,400,200,400,400,200,400,400,400,200,400,400,200,400,400,400,200,400,400,200,400,400,400 \
     --noise_sd 30 \

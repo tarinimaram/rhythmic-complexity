@@ -14,6 +14,8 @@ from matplotlib.patches import Patch
 from thebeat import SoundStimulus, Sequence
 from thebeat.stats import ccf_plot
 
+from plot_interactive import make_interactive_all
+
 
 def plot_waveforms(
     ref_stimulus: SoundStimulus,
@@ -274,4 +276,5 @@ def show_all_plots(
     plot_sequences(ref_sequence, test_sequence)
     plot_ccf(ref_sequence, test_sequence, resolution=ccf_resolution)
     plot_ioi_deviations(per_beat, noise_sd)
+    make_interactive_all()
     plt.show()

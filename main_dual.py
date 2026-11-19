@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         pass_threshold=args.pass_threshold,
         per_onset_relational=per_onset,
         noise_sd=args.noise_sd,
+        human_part=args.human_part,
     )
 
     if args.plot:
