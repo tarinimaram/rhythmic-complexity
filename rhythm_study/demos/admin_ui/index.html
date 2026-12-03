@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rhythm Study · Admin</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="brand">
+        <h1>Rhythm Study <span>· Admin</span></h1>
+        <p>Browse participant results</p>
+      </header>
+
+      <section class="panel" aria-label="Filters">
+        <div class="grid">
+          <div class="participant-block">
+            <div class="field">
+              <label for="search">Participant</label>
+              <input
+                id="search"
+                type="search"
+                placeholder="Search participant…"
+                autocomplete="off"
+              />
+              <p class="hint">Choose someone from the list</p>
+            </div>
+            <ul id="participant-list" class="participant-list" role="listbox" aria-label="Participants"></ul>
+          </div>
+
+          <div class="filters">
+            <div class="field">
+              <label for="phase">Phase</label>
+              <select id="phase">
+                <option value="Phase 1">Phase 1</option>
+                <option value="Phase 2">Phase 2</option>
+                <option value="Phase 3">Phase 3</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="day">Day</label>
+              <select id="day">
+                <option value="Day 1">Day 1</option>
+                <option value="Day 2">Day 2</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="graph">Graph</label>
+              <select id="graph">
+                <option value="Graph 1">Graph 1</option>
+                <option value="Graph 2">Graph 2</option>
+                <option value="Graph 3">Graph 3</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="view-btn">View</button>
+          <button type="button" class="btn btn-secondary" id="reset-btn">Reset filters</button>
+        </div>
+      </section>
+
+      <section class="preview" aria-live="polite">
+        <div class="preview-inner">
+          <p class="preview-kicker">Current selection</p>
+          <p class="preview-summary" id="summary">Showing: Part 1 · Phase 1 · Day 1 · Graph 1</p>
+          <p class="preview-note">Graph preview (coming soon)</p>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const PARTICIPANTS = Array.from({ length: 25 }, (_, i) => `Part ${i + 1}`);
+
+      const searchInput = document.getElementById("search");
+      const listEl = document.getElementById("participant-list");
+      const phaseEl = document.getElementById("phase");
+      const dayEl = document.getElementById("day");
+      const graphEl = document.getElementById("graph");
+      const summaryEl = document.getElementById("summary");
+      const viewBtn = document.getElementById("view-btn");
+      const resetBtn = document.getElementById("reset-btn");
+
+      let selected = PARTICIPANTS[0];
+
+      function renderList(filter = "") {
+        const q = filter.trim().toLowerCase();
+        const matches = PARTICIPANTS.filter((name) => name.toLowerCase().includes(q));
+        listEl.innerHTML = "";
+
+        if (!matches.length) {
+          const empty = document.createElement("li");
+          empty.className = "empty-filter";
+          empty.textContent = "No participants match that search.";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        for (const name of matches) {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = name;
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", name === selected ? "true" : "false");
+          if (name === selected) btn.classList.add("is-selected");
+          btn.addEventListener("click", () => {
+            selected = name;
+            renderList(searchInput.value);
+            updateSummary();
+          });
+          li.appendChild(btn);
+          listEl.appendChild(li);
+        }
+      }
+
+      function updateSummary(flash = true) {
+        const text = `Showing: ${selected} · ${phaseEl.value} · ${dayEl.value} · ${graphEl.value}`;
+        if (!flash) {
+          summaryEl.textContent = text;
+          return;
+        }
+        summaryEl.classList.add("is-flash");
+        window.setTimeout(() => {
+          summaryEl.textContent = text;
+          summaryEl.classList.remove("is-flash");
+        }, 120);
+      }
+
+      function resetFilters() {
+        searchInput.value = "";
+        selected = PARTICIPANTS[0];
+        phaseEl.value = "Phase 1";
+        dayEl.value = "Day 1";
+        graphEl.value = "Graph 1";
+        renderList();
+        updateSummary();
+      }
+
+      searchInput.addEventListener("input", () => renderList(searchInput.value));
+      phaseEl.addEventListener("change", () => updateSummary());
+      dayEl.addEventListener("change", () => updateSummary());
+      graphEl.addEventListener("change", () => updateSummary());
+      viewBtn.addEventListener("click", () => updateSummary());
+      resetBtn.addEventListener("click", resetFilters);
+
+      renderList();
+      updateSummary(false);
+    </script>
+  </body>
+</html>

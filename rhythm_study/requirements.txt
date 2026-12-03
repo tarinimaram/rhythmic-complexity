@@ -1,0 +1,6 @@
+pygame
+mutagen
+numpy
+sounddevice
+soundfile
+openpyxl

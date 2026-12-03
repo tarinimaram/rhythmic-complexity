@@ -1,0 +1,17 @@
+# Local env and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
+
+# Live study data, generated tables, and local DB
+data/
+tables/
+rhythm_study.db
+*.db
+
+# Personal notes
+docs/CHANGELOG_NOTEBOOK.md
+docs/INCIDENT_AUDIO_PLAYBACK.md
