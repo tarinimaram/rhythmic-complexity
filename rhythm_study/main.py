@@ -13,6 +13,7 @@ rhythm_study/
         phase_2_recordings/
         phase_3_recordings/
         responses_demo.csv / responses_demo_table.html
+        demographics.csv    ← survey answers (kept across restarts)
     tools/                  ← offline scripts (DB / demo tables) — not needed to run the study
     demos/                  ← fake demo UI + spreadsheet tables — deletable later
     docs/ARCHITECTURE.md
@@ -605,6 +606,10 @@ class App(tk.Tk):
             if title is not None and hasattr(title, "on_ui_scale_changed"):
                 title.on_ui_scale_changed()
 
+            survey = self.frames.get(SurveyPage)
+            if survey is not None and hasattr(survey, "on_ui_scale_changed"):
+                survey.on_ui_scale_changed()
+
             phase2_inst = self.frames.get(Phase2InstructionsPage)
             if phase2_inst is not None and hasattr(phase2_inst, "on_ui_scale_changed"):
                 phase2_inst.on_ui_scale_changed()
@@ -793,6 +798,9 @@ class App(tk.Tk):
         self.phase3_recordings_root = base_data / "phase_3_recordings"
         self.session_label_var = tk.StringVar(value="")
         self.study_day_var = tk.StringVar(value="Day 1")
+        # Filled when the participant leaves the survey; written on Participant Info → Next.
+        self.demographic_answers: dict[str, str] | None = None
+        self._demographics_pending: bool = False
         self.study_day = "Day 1"
         self._session_folder_name = ""
         self._session_storage_ready = False
@@ -812,8 +820,9 @@ class App(tk.Tk):
 
         self.frames: dict[type[ttk.Frame], ttk.Frame] = {}
         # Page order (flow):
-        # BioPage → TitlePage → InstructionsPage → (study flow) → Phase 2 → Phase 3 → End.
+        # SurveyPage → BioPage → TitlePage → InstructionsPage → (study flow) → Phase 2 → Phase 3 → End.
         for PageCls in (
+            SurveyPage,
             BioPage,
             TitlePage,
             InstructionsPage,
@@ -852,10 +861,11 @@ class App(tk.Tk):
         self.data_dir = base / "data"
         self.responses_csv_path = self.data_dir / "responses_demo.csv"
         self.responses_html_path = self.data_dir / "responses_demo_table.html"
+        self.demographics_csv_path = self.data_dir / "demographics.csv"
         self._demo_session_id: str = ""
         self.reset_demo_csv()
 
-        self.show_frame(BioPage)
+        self.show_frame(SurveyPage)
 
         # After the first layout pass, scale fonts/padding for the real window size.
         # Fullscreen / large windows will automatically bump text + controls up (see apply_ui_scale).
@@ -961,6 +971,43 @@ class App(tk.Tk):
         print(f"[Session] label={label or '(none)'} day={self.study_day} → {folder_name}")
         print(f"[Session] Phase 2 recordings → {self.phase2_recordings_root / folder_name}")
         print(f"[Session] Phase 3 recordings → {self.phase3_recordings_root / folder_name}")
+
+    def save_demographic_responses(self) -> bool:
+        """
+        Append the in-memory survey to data/demographics.csv.
+
+        Called from Participant Info → Next, after the session folder name exists.
+        Earlier rows are kept when the app restarts. Returns False if the file
+        could not be written (the study stays on Participant Info).
+        """
+        if not self._demographics_pending or not self.demographic_answers:
+            return True
+
+        path = self.demographics_csv_path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            new_file = (not path.exists()) or path.stat().st_size == 0
+            row = {column: "" for column in DEMOGRAPHIC_COLUMNS}
+            row.update(self.demographic_answers)
+            row["session_folder"] = self._session_folder_name
+            row["study_day"] = self.study_day
+            # BOM only on the first write so Excel opens Portuguese/Spanish accents.
+            encoding = "utf-8-sig" if new_file else "utf-8"
+            with path.open("a", newline="", encoding=encoding) as handle:
+                writer = csv.DictWriter(handle, fieldnames=DEMOGRAPHIC_COLUMNS, extrasaction="ignore")
+                if new_file:
+                    writer.writeheader()
+                writer.writerow(row)
+        except OSError as error:
+            messagebox.showerror(
+                "File error",
+                f"Could not save the demographic survey to:\n{path}\n\n{error}",
+            )
+            return False
+
+        self._demographics_pending = False
+        print(f"[Demographics] saved → {path}")
+        return True
 
     def ensure_session_storage(self) -> None:
         """Create session folders on first recording (or after Participant Info)."""
@@ -1234,6 +1281,7 @@ class App(tk.Tk):
         """
         options: dict[str, dict] = {}
 
+        options["Demographic survey"] = {"kind": "frame", "frame": SurveyPage}
         options["Participant Info"] = {"kind": "frame", "frame": BioPage}
         options["Study Title"] = {"kind": "frame", "frame": TitlePage}
         options["Instructions (Phase 1)"] = {"kind": "frame", "frame": InstructionsPage}
@@ -2405,6 +2453,778 @@ class App(tk.Tk):
         tick()
 
 
+# Survey answers, one row per participant. Checkbox groups are stored as one
+# semicolon-separated cell. Follow-ups that were hidden are left blank.
+DEMOGRAPHIC_COLUMNS = [
+    "session_folder",
+    "study_day",
+    "country",
+    "private_lessons",
+    "private_instruments",
+    "private_years",
+    "formal_training",
+    "formal_instruments",
+    "formal_years",
+    "play_contexts",
+    "ethnicity",
+    "ethnicity_other",
+    "music_experience",
+    "music_capacity",
+    "music_genres",
+    "music_also_dance",
+    "afro_religious",
+    "afro_religious_years",
+    "other_genres",
+    "other_genres_detail",
+    "other_genres_instruments",
+    "other_genres_duration",
+    "gender",
+    "age_group",
+]
+
+_COUNTRIES = ("United States", "Ghana", "Brazil", "Cuba")
+
+_CHROME = {
+    "en": {
+        "title": "Demographic survey",
+        "continue": "Continue",
+        "specify": "Please specify",
+        "error": "Please answer every question before continuing.",
+        "yes": "Yes",
+        "no": "No",
+    },
+    "pt": {
+        "title": "Questionário demográfico",
+        "continue": "Continuar",
+        "specify": "Especifique",
+        "error": "Responda todas as perguntas antes de continuar.",
+        "yes": "Sim",
+        "no": "Não",
+    },
+    "es": {
+        "title": "Cuestionario demográfico",
+        "continue": "Continuar",
+        "specify": "Especifique",
+        "error": "Responda todas las preguntas antes de continuar.",
+        "yes": "Sí",
+        "no": "No",
+    },
+}
+
+_GENDERS = {
+    "en": ["Male", "Female", "Non-binary"],
+    "pt": ["Masculino", "Feminino", "Não binário"],
+    "es": ["Masculino", "Feminino", "No binario"],
+}
+
+_AGES = {
+    "en": ["18–30", "31–40", "41–50", "51–60", "61–70", "70 or more"],
+    "pt": ["18–30", "31–40", "41–50", "51–60", "61–70", "70 ou mais"],
+    "es": ["18–30", "31–40", "41–50", "51–60", "61–70", "70 o más"],
+}
+
+_ETHNICITY = {
+    "United States": [
+        "Hispanic / Latin American",
+        "White European or White American",
+        "African American",
+        "Native American",
+        "Other",
+    ],
+    "Ghana": ["Ga", "Ashanti", "Ewe", "Fanti", "Hausa", "Dagbamba", "Other"],
+    "Brazil": ["Branco/a", "Pardo/a", "Preto/a", "Indígena", "Amarelo/a", "Outra"],
+    "Cuba": ["Blanco/a", "Mulato/a", "Negro/a", "Otra"],
+}
+
+_OTHER_ETHNICITY = {
+    "United States": "Other",
+    "Ghana": "Other",
+    "Brazil": "Outra",
+    "Cuba": "Otra",
+}
+
+_SURVEY_COPY = {
+    "en": {
+        "private_q": "Have you taken private music lessons?",
+        "private_instruments": "If so, in what instrument(s)?",
+        "private_years": "For how many years?",
+        "formal_q": "Have you received formal music training at a music conservatorium or university?",
+        "formal_instruments": "If so, in what instrument(s)?",
+        "formal_years": "For how many years?",
+        "contexts_q": "In what contexts do you play music regularly?",
+        "contexts": [
+            "Professionally with a music group or as a session musician (this is your main source of income)",
+            "With a music group semiprofessionally (this is one of the things you do to earn an income, but it is not your main source)",
+            "For recreational purposes with friends (at least once a week)",
+            "On specific occasions such as playing at religious events or birthdays",
+        ],
+        "ethnicity_q": "With what ethnicity or race do you identify?",
+        "capacity_q": "In what capacity?",
+        "capacities": ["Playing drums", "Playing bells or rattles", "Singing"],
+        "gender_q": "Gender",
+        "age_q": "Age group",
+        "us_experience_q": "Do you have experience playing African American music?",
+        "gh_experience_q": "Do you have experience playing traditional music from the Ga, Ewe, or Ashanti?",
+        "genres_q": "What specific genres?",
+        "dance_q": "Did you also dance this music?",
+    },
+    "pt": {
+        "private_q": "Você já teve aulas particulares de música?",
+        "private_instruments": "Em qual(is) instrumento(s)?",
+        "private_years": "Por quantos anos?",
+        "formal_q": "Você recebeu formação musical formal em um conservatório ou universidade?",
+        "formal_instruments": "Em qual(is) instrumento(s)?",
+        "formal_years": "Por quantos anos?",
+        "contexts_q": "Em quais contextos você toca música regularmente?",
+        "contexts": [
+            "Profissionalmente, com um grupo musical ou como músico contratado/de estúdio (essa é sua principal fonte de renda)",
+            "Semiprofissionalmente, com um grupo musical (essa é uma das atividades que você realiza para obter renda, mas não é sua principal fonte)",
+            "Por lazer, com amigos (pelo menos uma vez por semana)",
+            "Em ocasiões específicas, como eventos religiosos ou aniversários",
+        ],
+        "ethnicity_q": "Qual é a sua etnicidade?",
+        "gender_q": "Gênero",
+        "age_q": "Faixa etária",
+        "religious_q": "Você tem familiaridade com a música afro-religiosa (Candomblé, Umbanda, Tambor de Mina, Xangô)?",
+        "religious_options": [
+            "Como ogã ou músico iniciado nessa religião",
+            "Como filho/a de santo (pessoa iniciada na religião, mas não como ogã)",
+            "Não tenho familiaridade",
+        ],
+        "religious_years": "Por quantos anos?",
+        "other_q": "Você tem familiaridade com outros gêneros afro-brasileiros?",
+        "other_play": "Toco",
+        "other_dance": "Danço",
+        "other_none": "Não tenho familiaridade",
+        "other_genres": "Que gêneros?",
+        "other_instruments": "Que instrumento(s)?",
+        "other_duration": "Por quanto tempo?",
+    },
+    "es": {
+        "private_q": "¿Ha tomado clases particulares de música?",
+        "private_instruments": "¿En qué instrumento(s)?",
+        "private_years": "¿Durante cuántos años?",
+        "formal_q": "¿Ha recibido formación musical formal en un conservatorio o universidad?",
+        "formal_instruments": "¿En qué instrumento(s)?",
+        "formal_years": "¿Durante cuántos años?",
+        "contexts_q": "¿En qué contextos tocas música habitualmente?",
+        "contexts": [
+            "Profesionalmente, con un grupo musical o como músico contratado/de estudio (esta es tu principal fuente de ingresos)",
+            "Semiprofesionalmente, con un grupo musical (es una de las actividades que realizas para obtener ingresos, pero no es tu fuente principal)",
+            "Por placer, con amigos (al menos una vez a la semana)",
+            "En ocasiones específicas, como eventos religiosos o cumpleaños",
+        ],
+        "ethnicity_q": "¿Cuál es su etnicidad?",
+        "gender_q": "Género",
+        "age_q": "Grupo de edad",
+        "religious_q": "¿Tiene familiaridad con la música afro-religiosa (Santería, Regla de Ocha)?",
+        "religious_options": [
+            "Como músico iniciado en esta religión",
+            "Como persona iniciada en la religión, pero no como músico",
+            "No tengo ninguna familiaridad",
+        ],
+        "religious_years": "¿Durante cuántos años?",
+        "other_q": "¿Ha tocado o bailado música en otros géneros afrocubanos?",
+        "other_play": "He tocado",
+        "other_dance": "He bailado",
+        "other_none": "No tengo ninguna familiaridad",
+        "other_genres": "¿Qué géneros?",
+        "other_instruments": "¿Qué instrumento(s)?",
+        "other_duration": "¿Durante cuánto tiempo?",
+    },
+}
+
+
+def _survey_lang(country: str) -> str:
+    """UI language for a country. Empty / US / Ghana stay in English."""
+    if country == "Brazil":
+        return "pt"
+    if country == "Cuba":
+        return "es"
+    return "en"
+
+
+class SurveyPage(ttk.Frame):
+    """
+    One scrollable demographic form.
+
+    Country is chosen first. That choice shows only that country's questions
+    and switches the title, Continue button, and error text. Answers stay in
+    memory until Participant Information → Next writes demographics.csv.
+    """
+
+    def __init__(self, parent: ttk.Frame, controller: "App"):
+        super().__init__(parent)
+        self.controller = controller
+        self._wrap = 640
+        self._checks: list[Callable[[], bool]] = []
+        self._prompt_labels: list[ttk.Label] = []
+        self._option_labels: list[ttk.Label] = []
+        self._digit_vcmd = (self.register(self._digits_only), "%P")
+
+        self.rowconfigure(1, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        header = ttk.Frame(self, padding=(4, 0, 4, 8))
+        header.grid(row=0, column=0, sticky="ew")
+        self._title = ttk.Label(
+            header,
+            text=_CHROME["en"]["title"],
+            style="Title.TLabel",
+            justify="center",
+            anchor="center",
+        )
+        self._title.pack(anchor="center", fill="x")
+
+        body = ttk.Frame(self)
+        body.grid(row=1, column=0, sticky="nsew")
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+
+        self._canvas = tk.Canvas(
+            body,
+            highlightthickness=0,
+            bd=0,
+            bg=controller.COLORS["bg"],
+        )
+        scrollbar = ttk.Scrollbar(body, orient="vertical", command=self._canvas.yview)
+        self._canvas.configure(yscrollcommand=scrollbar.set)
+        self._canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        self._inner = ttk.Frame(self._canvas, padding=(4, 2, 12, 16))
+        self._inner_id = self._canvas.create_window((0, 0), window=self._inner, anchor="nw")
+        self._inner.bind("<Configure>", self._on_inner_configure)
+        self._canvas.bind("<Configure>", self._on_canvas_configure)
+
+        country_block = ttk.Frame(self._inner)
+        country_block.pack(fill="x", anchor="w")
+        self._add_prompt(country_block, "Select a country")
+        self._country = tk.StringVar(value="")
+        for name in _COUNTRIES:
+            self._add_radio(country_block, name, self._country, name)
+
+        self._questions = ttk.Frame(self._inner)
+        self._questions.pack(fill="x", anchor="w")
+
+        footer = ttk.Frame(self, padding=(4, 10, 4, 2))
+        footer.grid(row=2, column=0, sticky="ew")
+        self._error = tk.Label(
+            footer,
+            text="",
+            fg="#991b1b",
+            bg=controller.COLORS["bg"],
+            justify="center",
+            font=controller.FONTS["small"],
+            wraplength=640,
+        )
+        self._continue = ttk.Button(
+            footer,
+            text=_CHROME["en"]["continue"],
+            command=self._on_continue,
+            style="Primary.TButton",
+        )
+        self._continue.pack()
+
+        self.bind_class("SurveyWheel", "<MouseWheel>", self._on_mousewheel, add="+")
+        self.bind_class("SurveyWheel", "<Button-4>", lambda _event: self._scroll_pixels(-120), add="+")
+        self.bind_class("SurveyWheel", "<Button-5>", lambda _event: self._scroll_pixels(120), add="+")
+        self._country.trace_add("write", self._on_country_changed)
+        self._tag_wheel(self)
+
+    @staticmethod
+    def _digits_only(proposed: str) -> bool:
+        return proposed == "" or proposed.isdigit()
+
+    def _chrome(self) -> dict[str, str]:
+        return _CHROME[_survey_lang(self._country.get())]
+
+    def _copy(self) -> dict:
+        return _SURVEY_COPY[_survey_lang(self._country.get())]
+
+    def _section(self) -> ttk.Frame:
+        frame = ttk.Frame(self._questions)
+        frame.pack(fill="x", anchor="w")
+        return frame
+
+    def _option_wrap(self) -> int:
+        return max(200, self._wrap - 36)
+
+    def _add_prompt(self, parent: ttk.Frame, text: str) -> None:
+        label = ttk.Label(
+            parent,
+            text=text,
+            style="Subtitle.TLabel",
+            justify="left",
+            wraplength=self._wrap,
+        )
+        label.pack(anchor="w", fill="x", pady=(16, 6))
+        self._prompt_labels.append(label)
+
+    def _add_follow_label(self, parent: ttk.Frame, text: str) -> None:
+        label = ttk.Label(parent, text=text, justify="left", wraplength=self._wrap)
+        label.pack(anchor="w", fill="x", pady=(8, 4))
+        self._prompt_labels.append(label)
+
+    def _add_radio(self, parent: ttk.Frame, text: str, variable: tk.StringVar, value: str) -> None:
+        row = ttk.Frame(parent)
+        row.pack(anchor="w", fill="x", pady=1)
+        ttk.Radiobutton(row, variable=variable, value=value).pack(side="left", anchor="n")
+        label = ttk.Label(row, text=text, justify="left", wraplength=self._option_wrap())
+        label.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        label.bind("<Button-1>", lambda _event, var=variable, chosen=value: var.set(chosen))
+        self._option_labels.append(label)
+
+    def _add_check(self, parent: ttk.Frame, text: str, variable: tk.BooleanVar) -> None:
+        row = ttk.Frame(parent)
+        row.pack(anchor="w", fill="x", pady=1)
+        ttk.Checkbutton(row, variable=variable).pack(side="left", anchor="n")
+        label = ttk.Label(row, text=text, justify="left", wraplength=self._option_wrap())
+        label.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        label.bind("<Button-1>", lambda _event, var=variable: var.set(not bool(var.get())))
+        self._option_labels.append(label)
+
+    def _add_choice_list(self, parent: ttk.Frame, variable: tk.StringVar, options: list[str]) -> None:
+        for option in options:
+            self._add_radio(parent, option, variable, option)
+
+    def _labeled_entry(self, parent: ttk.Frame, label: str, numeric: bool = False) -> tk.StringVar:
+        self._add_follow_label(parent, label)
+        variable = tk.StringVar()
+        entry = ttk.Entry(parent, textvariable=variable)
+        if numeric:
+            entry.configure(width=8, validate="key", validatecommand=self._digit_vcmd)
+            entry.pack(anchor="w", pady=(0, 4))
+        else:
+            entry.configure(width=32)
+            entry.pack(anchor="w", pady=(0, 4))
+        return variable
+
+    def _require(self, check: Callable[[], bool]) -> None:
+        self._checks.append(check)
+
+    def _show_follow(self, frame: ttk.Frame, visible: bool) -> None:
+        # winfo_manager stays "pack" even before the window is on screen.
+        # Packing an already-packed frame would move it, so only change state.
+        managed = frame.winfo_manager() == "pack"
+        if visible and not managed:
+            frame.pack(fill="x", padx=(28, 0), pady=(4, 0))
+        elif not visible and managed:
+            frame.pack_forget()
+
+    def _on_country_changed(self, *_args) -> None:
+        self._show_error("")
+        self._apply_chrome()
+        self._rebuild_questions()
+        self._canvas.yview_moveto(0)
+
+    def _apply_chrome(self) -> None:
+        chrome = self._chrome()
+        self._title.configure(text=chrome["title"])
+        self._continue.configure(text=chrome["continue"])
+
+    def _rebuild_questions(self) -> None:
+        for child in self._questions.winfo_children():
+            child.destroy()
+        self._checks.clear()
+        self._prompt_labels = [label for label in self._prompt_labels if label.winfo_exists()]
+        self._option_labels = [label for label in self._option_labels if label.winfo_exists()]
+
+        country = self._country.get()
+        if country not in _COUNTRIES:
+            self._tag_wheel(self)
+            self._refresh_scroll()
+            return
+
+        chrome = self._chrome()
+        self._yes = chrome["yes"]
+        self._no = chrome["no"]
+        copy = self._copy()
+        self._render_training(copy)
+        self._render_contexts(copy)
+        self._render_ethnicity(country, copy)
+        if country == "United States":
+            self._render_us_experience(copy)
+        elif country == "Ghana":
+            self._render_ghana_experience(copy)
+        else:
+            self._render_religious(copy)
+            self._render_other_genres(copy)
+        self._render_choice_question(copy["gender_q"], _GENDERS[_survey_lang(country)], "_gender")
+        self._render_choice_question(copy["age_q"], _AGES[_survey_lang(country)], "_age")
+        self._tag_wheel(self)
+        self._refresh_scroll()
+
+    def _render_training(self, copy: dict) -> None:
+        self._private, self._private_instruments, self._private_years = self._yes_no_details(
+            copy["private_q"],
+            copy["private_instruments"],
+            copy["private_years"],
+        )
+        self._formal, self._formal_instruments, self._formal_years = self._yes_no_details(
+            copy["formal_q"],
+            copy["formal_instruments"],
+            copy["formal_years"],
+        )
+
+    def _yes_no_details(
+        self,
+        question: str,
+        instrument_label: str,
+        years_label: str,
+    ) -> tuple[tk.StringVar, tk.StringVar, tk.StringVar]:
+        section = self._section()
+        self._add_prompt(section, question)
+        choice = tk.StringVar()
+        self._add_choice_list(section, choice, [self._yes, self._no])
+        follow = ttk.Frame(section)
+        instruments = self._labeled_entry(follow, instrument_label)
+        years = self._labeled_entry(follow, years_label, numeric=True)
+        yes_label = self._yes
+        no_label = self._no
+
+        def sync(*_args, selected: tk.StringVar = choice, box: ttk.Frame = follow) -> None:
+            self._show_follow(box, selected.get() == yes_label)
+
+        choice.trace_add("write", sync)
+        self._require(lambda selected=choice, y=yes_label, n=no_label: selected.get() in (y, n))
+        self._require(
+            lambda selected=choice, y=yes_label, field=instruments: selected.get() != y or field.get().strip() != ""
+        )
+        self._require(
+            lambda selected=choice, y=yes_label, field=years: selected.get() != y or field.get().strip().isdigit()
+        )
+        return choice, instruments, years
+
+    def _render_contexts(self, copy: dict) -> None:
+        section = self._section()
+        self._add_prompt(section, copy["contexts_q"])
+        self._context_flags: list[tuple[str, tk.BooleanVar]] = []
+        for option in copy["contexts"]:
+            variable = tk.BooleanVar(value=False)
+            self._context_flags.append((option, variable))
+            self._add_check(section, option, variable)
+        flags = self._context_flags
+        self._require(lambda items=flags: any(variable.get() for _, variable in items))
+
+    def _render_ethnicity(self, country: str, copy: dict) -> None:
+        section = self._section()
+        self._add_prompt(section, copy["ethnicity_q"])
+        options = list(_ETHNICITY[country])
+        self._other_label = _OTHER_ETHNICITY[country]
+        self._ethnicity = tk.StringVar()
+        self._add_choice_list(section, self._ethnicity, options)
+        follow = ttk.Frame(section)
+        other_label = self._other_label
+        self._ethnicity_other = self._labeled_entry(follow, self._chrome()["specify"])
+
+        def sync(*_args, selected: tk.StringVar = self._ethnicity, box: ttk.Frame = follow) -> None:
+            self._show_follow(box, selected.get() == other_label)
+
+        self._ethnicity.trace_add("write", sync)
+        self._require(lambda selected=self._ethnicity, opts=tuple(options): selected.get() in opts)
+        self._require(
+            lambda selected=self._ethnicity, other=other_label, field=self._ethnicity_other: (
+                selected.get() != other or field.get().strip() != ""
+            )
+        )
+
+    def _render_us_experience(self, copy: dict) -> None:
+        follow = self._experience_follow(copy["us_experience_q"])
+        self._add_follow_label(follow, copy["capacity_q"])
+        self._capacity_flags = self._capacity_checks(follow, copy["capacities"])
+        yes_label = self._yes
+        flags = self._capacity_flags
+        self._require(
+            lambda selected=self._experience, y=yes_label, items=flags: (
+                selected.get() != y or any(variable.get() for _, variable in items)
+            )
+        )
+
+    def _render_ghana_experience(self, copy: dict) -> None:
+        follow = self._experience_follow(copy["gh_experience_q"])
+        self._music_genres = self._labeled_entry(follow, copy["genres_q"])
+        self._add_follow_label(follow, copy["capacity_q"])
+        self._capacity_flags = self._capacity_checks(follow, copy["capacities"])
+        self._add_prompt(follow, copy["dance_q"])
+        self._also_dance = tk.StringVar()
+        self._add_choice_list(follow, self._also_dance, [self._yes, self._no])
+        yes_label = self._yes
+        no_label = self._no
+        flags = self._capacity_flags
+        genres = self._music_genres
+        dance = self._also_dance
+        experience = self._experience
+        self._require(
+            lambda selected=experience, y=yes_label, items=flags: (
+                selected.get() != y or any(variable.get() for _, variable in items)
+            )
+        )
+        self._require(
+            lambda selected=experience, y=yes_label, field=genres: selected.get() != y or field.get().strip() != ""
+        )
+        self._require(
+            lambda selected=experience, y=yes_label, n=no_label, dance_choice=dance: (
+                selected.get() != y or dance_choice.get() in (y, n)
+            )
+        )
+
+    def _experience_follow(self, question: str) -> ttk.Frame:
+        section = self._section()
+        self._add_prompt(section, question)
+        self._experience = tk.StringVar()
+        self._add_choice_list(section, self._experience, [self._yes, self._no])
+        follow = ttk.Frame(section)
+        yes_label = self._yes
+        no_label = self._no
+
+        def sync(*_args, selected: tk.StringVar = self._experience, box: ttk.Frame = follow) -> None:
+            self._show_follow(box, selected.get() == yes_label)
+
+        self._experience.trace_add("write", sync)
+        self._require(lambda selected=self._experience, y=yes_label, n=no_label: selected.get() in (y, n))
+        return follow
+
+    def _capacity_checks(self, parent: ttk.Frame, options: list[str]) -> list[tuple[str, tk.BooleanVar]]:
+        flags: list[tuple[str, tk.BooleanVar]] = []
+        for option in options:
+            variable = tk.BooleanVar(value=False)
+            flags.append((option, variable))
+            self._add_check(parent, option, variable)
+        return flags
+
+    def _render_religious(self, copy: dict) -> None:
+        section = self._section()
+        self._add_prompt(section, copy["religious_q"])
+        options = list(copy["religious_options"])
+        self._religious = tk.StringVar()
+        self._religious_years_trigger = options[0]
+        self._add_choice_list(section, self._religious, options)
+        follow = ttk.Frame(section)
+        trigger = self._religious_years_trigger
+        self._religious_years = self._labeled_entry(follow, copy["religious_years"], numeric=True)
+
+        def sync(*_args, selected: tk.StringVar = self._religious, box: ttk.Frame = follow) -> None:
+            self._show_follow(box, selected.get() == trigger)
+
+        self._religious.trace_add("write", sync)
+        self._require(lambda selected=self._religious, opts=tuple(options): selected.get() in opts)
+        self._require(
+            lambda selected=self._religious, shown=trigger, field=self._religious_years: (
+                selected.get() != shown or field.get().strip().isdigit()
+            )
+        )
+
+    def _render_other_genres(self, copy: dict) -> None:
+        section = self._section()
+        self._add_prompt(section, copy["other_q"])
+        self._play = tk.BooleanVar(value=False)
+        self._dance = tk.BooleanVar(value=False)
+        self._none = tk.BooleanVar(value=False)
+        self._other_genre_flags = [
+            (copy["other_play"], self._play),
+            (copy["other_dance"], self._dance),
+            (copy["other_none"], self._none),
+        ]
+        guard = {"busy": False}
+
+        def on_toggle(source: tk.BooleanVar) -> None:
+            if guard["busy"]:
+                return
+            guard["busy"] = True
+            try:
+                if source is self._none and self._none.get():
+                    self._play.set(False)
+                    self._dance.set(False)
+                elif source is not self._none and source.get():
+                    self._none.set(False)
+            finally:
+                guard["busy"] = False
+            sync_follow()
+
+        for label, variable in self._other_genre_flags:
+            self._add_check(section, label, variable)
+            variable.trace_add("write", lambda *_args, src=variable: on_toggle(src))
+
+        self._genres_follow = ttk.Frame(section)
+        self._other_genres = self._labeled_entry(self._genres_follow, copy["other_genres"])
+        self._play_follow = ttk.Frame(section)
+        self._other_instruments = self._labeled_entry(self._play_follow, copy["other_instruments"])
+        self._other_duration = self._labeled_entry(self._play_follow, copy["other_duration"], numeric=True)
+
+        def sync_follow() -> None:
+            self._show_follow(self._genres_follow, bool(self._play.get() or self._dance.get()))
+            self._show_follow(self._play_follow, bool(self._play.get()))
+
+        play = self._play
+        dance = self._dance
+        none = self._none
+        genres = self._other_genres
+        instruments = self._other_instruments
+        duration = self._other_duration
+        self._require(lambda p=play, d=dance, n=none: bool(p.get() or d.get() or n.get()))
+        self._require(lambda p=play, d=dance, field=genres: not (p.get() or d.get()) or field.get().strip() != "")
+        self._require(lambda p=play, field=instruments: not p.get() or field.get().strip() != "")
+        self._require(lambda p=play, field=duration: not p.get() or field.get().strip().isdigit())
+
+    def _render_choice_question(self, question: str, options: list[str], attribute: str) -> None:
+        section = self._section()
+        self._add_prompt(section, question)
+        variable = tk.StringVar()
+        setattr(self, attribute, variable)
+        self._add_choice_list(section, variable, options)
+        self._require(lambda selected=variable, opts=tuple(options): selected.get() in opts)
+
+    def _valid(self) -> bool:
+        if self._country.get() not in _COUNTRIES:
+            return False
+        return all(check() for check in self._checks)
+
+    def _show_error(self, text: str) -> None:
+        self._error.configure(text=text)
+        if text:
+            if not self._error.winfo_ismapped():
+                self._error.pack(fill="x", pady=(0, 8), before=self._continue)
+        else:
+            self._error.pack_forget()
+
+    def _collect(self) -> dict[str, str]:
+        """Visible answers only. Hidden follow-ups are returned as empty strings."""
+        country = self._country.get()
+        yes = self._yes
+        row = {
+            column: ""
+            for column in DEMOGRAPHIC_COLUMNS
+            if column not in ("session_folder", "study_day")
+        }
+        row["country"] = country
+        row["private_lessons"] = self._private.get()
+        if self._private.get() == yes:
+            row["private_instruments"] = self._private_instruments.get().strip()
+            row["private_years"] = self._private_years.get().strip()
+        row["formal_training"] = self._formal.get()
+        if self._formal.get() == yes:
+            row["formal_instruments"] = self._formal_instruments.get().strip()
+            row["formal_years"] = self._formal_years.get().strip()
+        row["play_contexts"] = self._join(self._context_flags)
+        row["ethnicity"] = self._ethnicity.get()
+        if self._ethnicity.get() == self._other_label:
+            row["ethnicity_other"] = self._ethnicity_other.get().strip()
+
+        if country in ("United States", "Ghana"):
+            row["music_experience"] = self._experience.get()
+            if self._experience.get() == yes:
+                row["music_capacity"] = self._join(self._capacity_flags)
+                if country == "Ghana":
+                    row["music_genres"] = self._music_genres.get().strip()
+                    row["music_also_dance"] = self._also_dance.get()
+        else:
+            row["afro_religious"] = self._religious.get()
+            if self._religious.get() == self._religious_years_trigger:
+                row["afro_religious_years"] = self._religious_years.get().strip()
+            row["other_genres"] = self._join(self._other_genre_flags)
+            if self._play.get() or self._dance.get():
+                row["other_genres_detail"] = self._other_genres.get().strip()
+            if self._play.get():
+                row["other_genres_instruments"] = self._other_instruments.get().strip()
+                row["other_genres_duration"] = self._other_duration.get().strip()
+
+        row["gender"] = self._gender.get()
+        row["age_group"] = self._age.get()
+        return row
+
+    @staticmethod
+    def _join(flags: list[tuple[str, tk.BooleanVar]]) -> str:
+        return "; ".join(label for label, variable in flags if variable.get())
+
+    def _on_continue(self) -> None:
+        if not self._valid():
+            self._show_error(self._chrome()["error"])
+            return
+        self._show_error("")
+        self.controller.demographic_answers = self._collect()
+        self.controller._demographics_pending = True
+        self.controller.show_frame(BioPage)
+
+    def _on_canvas_configure(self, event: tk.Event) -> None:
+        self._canvas.itemconfigure(self._inner_id, width=event.width)
+        self._wrap = max(240, int(event.width) - 28)
+        self._apply_wrap()
+        self._apply_chrome_wrap()
+
+    def _on_inner_configure(self, _event: tk.Event) -> None:
+        bbox = self._canvas.bbox("all")
+        if bbox is not None:
+            self._canvas.configure(scrollregion=bbox)
+
+    def _refresh_scroll(self) -> None:
+        self.update_idletasks()
+        bbox = self._canvas.bbox("all")
+        if bbox is not None:
+            self._canvas.configure(scrollregion=bbox)
+
+    def _apply_wrap(self) -> None:
+        for label in self._prompt_labels:
+            if label.winfo_exists():
+                label.configure(wraplength=self._wrap)
+        option_wrap = self._option_wrap()
+        for label in self._option_labels:
+            if label.winfo_exists():
+                label.configure(wraplength=option_wrap)
+
+    def _apply_chrome_wrap(self) -> None:
+        width = max(self.winfo_width(), 320)
+        wrap = max(240, width - 48)
+        self._title.configure(wraplength=wrap)
+        self._error.configure(wraplength=wrap)
+
+    def on_ui_scale_changed(self) -> None:
+        self._error.configure(font=self.controller.FONTS["small"])
+        width = self._canvas.winfo_width()
+        if width > 1:
+            self._wrap = max(240, width - 28)
+            self._apply_wrap()
+        self._apply_chrome_wrap()
+
+    def _tag_wheel(self, widget: tk.Misc) -> None:
+        tags = widget.bindtags()
+        if "SurveyWheel" not in tags:
+            widget.bindtags((*tags, "SurveyWheel"))
+        for child in widget.winfo_children():
+            self._tag_wheel(child)
+
+    def _on_mousewheel(self, event: tk.Event) -> str:
+        """
+        Move a short distance per event.
+
+        A macOS trackpad sends many small deltas. Treating each one as a full
+        line made the form jump. A mouse notch (±120) moves about 120 pixels.
+        """
+        delta = int(getattr(event, "delta", 0) or 0)
+        if delta == 0:
+            return "break"
+        if abs(delta) >= 120:
+            pixels = int(round(-delta / 120 * 120))
+        else:
+            pixels = int(round(-delta * 3.375))
+        if pixels == 0:
+            pixels = -1 if delta > 0 else 1
+        pixels = max(-150, min(150, pixels))
+        return self._scroll_pixels(pixels)
+
+    def _scroll_pixels(self, pixels: int) -> str:
+        """Move the form by a pixel count. This Tk canvas only scrolls by units or pages."""
+        if not pixels:
+            return "break"
+        bbox = self._canvas.bbox("all")
+        if not bbox:
+            return "break"
+        height = max(1, bbox[3] - bbox[1])
+        top, _bottom = self._canvas.yview()
+        self._canvas.yview_moveto(min(1.0, max(0.0, top + (pixels / height))))
+        return "break"
+
+
 class BioPage(ttk.Frame):
     def __init__(self, parent: ttk.Frame, controller: App):
         super().__init__(parent)
@@ -2472,6 +3292,8 @@ class BioPage(ttk.Frame):
         # started the other day. Then create (or keep) that day's session folder.
         self.controller.apply_study_day()
         self.controller.finalize_session_storage()
+        if not self.controller.save_demographic_responses():
+            return
         self.controller.show_frame(TitlePage)
 
 
